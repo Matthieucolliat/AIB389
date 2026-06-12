@@ -1,4 +1,4 @@
-"""Segmentation d'instances avec Mask2Former (HuggingFace)."""
+# crop des objets détectés + segmentation avec Mask2Former
 
 import numpy as np
 import torch
@@ -9,11 +9,8 @@ from .config import CROP_PADDING, SEGMENTATION_MODEL, SEGMENTATION_THRESHOLD
 from .detection import DetectedObject
 
 
-def crop_object(image: Image.Image, box: tuple[int, int, int, int], padding: float = CROP_PADDING) -> tuple[Image.Image, tuple[int, int, int, int]]:
-    """
-    Extrait la région de l'image correspondant à une bounding box.
-    Retourne le crop et les coordonnées réelles utilisées (x_min, y_min, x_max, y_max).
-    """
+def crop_object(image, box, padding=CROP_PADDING):
+    """Découpe la zone de la bbox avec un peu de marge."""
     width, height = image.size
     x_min, y_min, x_max, y_max = box
 
@@ -22,6 +19,7 @@ def crop_object(image: Image.Image, box: tuple[int, int, int, int], padding: flo
     pad_x = int(box_w * padding)
     pad_y = int(box_h * padding)
 
+    # on reste dans les limites de l'image
     x_min = max(0, x_min - pad_x)
     y_min = max(0, y_min - pad_y)
     x_max = min(width, x_max + pad_x)
@@ -32,21 +30,15 @@ def crop_object(image: Image.Image, box: tuple[int, int, int, int], padding: flo
 
 
 class InstanceSegmenter:
-    """Encapsule Mask2Former pour segmenter les objets extraits."""
-
-    def __init__(self, model_name: str = SEGMENTATION_MODEL, device: str | None = None):
+    def __init__(self, model_name=SEGMENTATION_MODEL, device=None):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.processor = AutoImageProcessor.from_pretrained(model_name)
         self.model = Mask2FormerForUniversalSegmentation.from_pretrained(model_name).to(self.device)
         self.model.eval()
 
-    def segment_crop(self, crop: Image.Image, threshold: float = SEGMENTATION_THRESHOLD) -> np.ndarray | None:
-        """
-        Segmente l'objet principal dans un crop.
-        Retourne un masque booléen de la taille du crop, ou None si aucun masque trouvé.
-        """
+    def segment_crop(self, crop, threshold=SEGMENTATION_THRESHOLD):
         inputs = self.processor(images=crop, return_tensors="pt")
-        inputs = {key: value.to(self.device) for key, value in inputs.items()}
+        inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
         with torch.no_grad():
             outputs = self.model(**inputs)
@@ -60,18 +52,12 @@ class InstanceSegmenter:
         if not results["segments_info"]:
             return None
 
-        # On garde l'instance avec le plus grand score
+        # dans un crop y'a souvent qu'un objet, on prend celui avec le meilleur score
         best = max(results["segments_info"], key=lambda info: info["score"])
         mask = results["segmentation"].numpy() == best["id"]
         return mask.astype(bool)
 
-    def segment_detected_object(
-        self,
-        image: Image.Image,
-        detection: DetectedObject,
-        threshold: float = SEGMENTATION_THRESHOLD,
-    ) -> tuple[np.ndarray | None, tuple[int, int, int, int]]:
-        """Crop + segmentation pour un objet détecté."""
+    def segment_detected_object(self, image, detection, threshold=SEGMENTATION_THRESHOLD):
         crop, crop_box = crop_object(image, detection.box)
         mask = self.segment_crop(crop, threshold=threshold)
         return mask, crop_box

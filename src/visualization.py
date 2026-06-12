@@ -1,43 +1,26 @@
-"""Visualisation des masques de segmentation sur l'image originale."""
+# affichage des masques et bbox sur l'image d'origine
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
+from scipy.ndimage import binary_erosion
 
-from .config import MASK_ALPHA
 from .detection import DetectedObject
 
-
-# Palette de couleurs distinctes pour chaque objet
-COLORS = [
-    (255, 99, 71),
-    (60, 179, 113),
-    (65, 105, 225),
-    (255, 165, 0),
-    (186, 85, 211),
-    (0, 206, 209),
-    (220, 20, 60),
-    (154, 205, 50),
-]
+# style simple, proche de ce qu'on voit avec OpenCV / YOLO
+BOX_COLOR = (0, 200, 0)
+MASK_COLOR = (0, 200, 0)
+TEXT_COLOR = (255, 255, 255)
+LABEL_BG = (0, 0, 0)
 
 
-def _blend_mask(base: np.ndarray, mask: np.ndarray, color: tuple[int, int, int], alpha: float) -> np.ndarray:
-    """Superpose un masque coloré semi-transparent sur l'image."""
-    overlay = base.copy()
-    for channel in range(3):
-        overlay[:, :, channel] = np.where(
-            mask,
-            (1 - alpha) * overlay[:, :, channel] + alpha * color[channel],
-            overlay[:, :, channel],
-        )
-    return overlay
+def _mask_contour(mask):
+    # le contour = masque - masque rétréci
+    eroded = binary_erosion(mask, iterations=2)
+    return mask & ~eroded
 
 
-def project_mask_to_image(
-    image_size: tuple[int, int],
-    crop_box: tuple[int, int, int, int],
-    crop_mask: np.ndarray,
-) -> np.ndarray:
-    """Projette un masque de crop vers les coordonnées de l'image complète."""
+def project_mask_to_image(image_size, crop_box, crop_mask):
+    """Remet le masque du crop aux bonnes coordonnées sur l'image complète."""
     width, height = image_size
     full_mask = np.zeros((height, width), dtype=bool)
 
@@ -55,34 +38,37 @@ def project_mask_to_image(
     return full_mask
 
 
-def draw_results(
-    image: Image.Image,
-    detections: list[DetectedObject],
-    masks: list[np.ndarray | None],
-    alpha: float = MASK_ALPHA,
-) -> Image.Image:
-    """
-    Crée l'image finale avec masques de segmentation et labels.
-    `masks` doit être aligné avec `detections`.
-    """
-    base = np.array(image.convert("RGB"), dtype=np.float32)
-    result = base.copy()
+def _draw_label(draw, text, x, y):
+    # petit fond noir derrière le texte pour que ce soit lisible
+    try:
+        font = ImageFont.load_default(size=14)
+    except TypeError:
+        font = ImageFont.load_default()
 
-    for index, (detection, mask) in enumerate(zip(detections, masks)):
+    left, top, right, bottom = draw.textbbox((x, y), text, font=font)
+    draw.rectangle([left - 2, top - 1, right + 2, bottom + 1], fill=LABEL_BG)
+    draw.text((x, y), text, fill=TEXT_COLOR, font=font)
+
+
+def draw_results(image, detections, masks):
+    result = image.convert("RGB").copy()
+    overlay = np.array(result)
+
+    # contours des masques en vert
+    for mask in masks:
         if mask is None:
             continue
+        contour = _mask_contour(mask)
+        overlay[contour] = MASK_COLOR
 
-        color = COLORS[index % len(COLORS)]
-        result = _blend_mask(result, mask, color, alpha)
+    result = Image.fromarray(overlay)
+    draw = ImageDraw.Draw(result)
 
-    result_image = Image.fromarray(result.astype(np.uint8))
-    draw = ImageDraw.Draw(result_image)
-
-    for index, detection in enumerate(detections):
+    for detection in detections:
         x_min, y_min, x_max, y_max = detection.box
-        color = COLORS[index % len(COLORS)]
-        draw.rectangle([x_min, y_min, x_max, y_max], outline=color, width=2)
-        label = f"{detection.label} ({detection.score:.2f})"
-        draw.text((x_min + 4, max(0, y_min - 14)), label, fill=color)
+        draw.rectangle([x_min, y_min, x_max, y_max], outline=BOX_COLOR, width=2)
 
-    return result_image
+        label = f"{detection.label} {detection.score:.0%}"
+        _draw_label(draw, label, x_min + 3, max(2, y_min - 18))
+
+    return result

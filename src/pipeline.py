@@ -1,4 +1,4 @@
-"""Pipeline complet : détection YOLOS → crop → segmentation Mask2Former → visualisation."""
+# enchaîne détection -> crop -> segmentation -> image finale
 
 import json
 import logging
@@ -9,34 +9,27 @@ from PIL import Image
 
 from .config import DETECTION_THRESHOLD, OUTPUT_DIR, SEGMENTATION_THRESHOLD
 from .detection import ObjectDetector
-from .segmentation import InstanceSegmenter
+from .segmentation import InstanceSegmenter, crop_object
 from .visualization import draw_results, project_mask_to_image
 
 logger = logging.getLogger(__name__)
 
 
 class ImageAnalysisPipeline:
-    """Orchestre détection YOLOS, segmentation Mask2Former et rendu final."""
-
-    def __init__(self, device: str | None = None):
+    def __init__(self, device=None):
         self.detector = ObjectDetector(device=device)
         self.segmenter = InstanceSegmenter(device=device)
         self.device = self.detector.device
-        logger.info("Pipeline initialisé sur device=%s", self.device)
+        logger.info("Pipeline prêt (%s)", self.device)
 
     def run(
         self,
-        image_path: str | Path,
-        output_dir: str | Path | None = None,
-        detection_threshold: float = DETECTION_THRESHOLD,
-        segmentation_threshold: float = SEGMENTATION_THRESHOLD,
-        save_crops: bool = False,
-    ) -> dict:
-        """
-        Analyse une image et sauvegarde le résultat annoté.
-
-        Retourne un dictionnaire avec les détections, chemins de sortie et métadonnées.
-        """
+        image_path,
+        output_dir=None,
+        detection_threshold=DETECTION_THRESHOLD,
+        segmentation_threshold=SEGMENTATION_THRESHOLD,
+        save_crops=False,
+    ):
         image_path = Path(image_path)
         output_dir = Path(output_dir or OUTPUT_DIR)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -44,33 +37,35 @@ class ImageAnalysisPipeline:
         image = Image.open(image_path).convert("RGB")
         logger.info("Analyse de %s (%dx%d)", image_path.name, *image.size)
 
+        # étape 1 : détection
         detections = self.detector.detect(image, threshold=detection_threshold)
-        logger.info("%d objet(s) détecté(s)", len(detections))
+        logger.info("%d objet(s) trouvé(s)", len(detections))
 
-        full_masks: list = []
+        full_masks = []
         crop_dir = output_dir / f"{image_path.stem}_crops"
         if save_crops:
             crop_dir.mkdir(parents=True, exist_ok=True)
 
-        for index, detection in enumerate(detections):
+        # étape 2 et 3 : pour chaque objet, crop + segmentation
+        for i, detection in enumerate(detections):
             crop_mask, crop_box = self.segmenter.segment_detected_object(
                 image, detection, threshold=segmentation_threshold
             )
 
             if crop_mask is None:
-                logger.warning("Aucun masque pour %s (index %d)", detection.label, index)
+                logger.warning("Pas de masque pour %s", detection.label)
                 full_masks.append(None)
                 continue
 
             if save_crops:
-                from .segmentation import crop_object
-
                 crop, _ = crop_object(image, detection.box)
-                crop.save(crop_dir / f"{index:02d}_{detection.label}.jpg")
+                crop.save(crop_dir / f"{i:02d}_{detection.label}.jpg")
 
+            # on replace le masque sur l'image entière
             full_mask = project_mask_to_image(image.size, crop_box, crop_mask)
             full_masks.append(full_mask)
 
+        # étape 4 : image finale
         result_image = draw_results(image, detections, full_masks)
         output_image = output_dir / f"{image_path.stem}_result.jpg"
         result_image.save(output_image, quality=95)
@@ -79,23 +74,18 @@ class ImageAnalysisPipeline:
             "source_image": str(image_path.resolve()),
             "output_image": str(output_image.resolve()),
             "device": self.device,
-            "detections": [asdict(detection) for detection in detections],
-            "masks_found": sum(mask is not None for mask in full_masks),
+            "detections": [asdict(d) for d in detections],
+            "masks_found": sum(m is not None for m in full_masks),
         }
 
         report_path = output_dir / f"{image_path.stem}_report.json"
         report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         report["report_path"] = str(report_path.resolve())
 
-        logger.info("Résultat sauvegardé : %s", output_image)
+        logger.info("Sauvegardé : %s", output_image)
         return report
 
 
-def run_pipeline(
-    image_path: str | Path,
-    output_dir: str | Path | None = None,
-    **kwargs,
-) -> dict:
-    """Point d'entrée simplifié pour exécuter le pipeline."""
+def run_pipeline(image_path, output_dir=None, **kwargs):
     pipeline = ImageAnalysisPipeline()
     return pipeline.run(image_path, output_dir=output_dir, **kwargs)

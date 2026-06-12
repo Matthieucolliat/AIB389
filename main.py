@@ -1,4 +1,4 @@
-"""Point d'entrée CLI du projet AIB389."""
+# lancement en ligne de commande
 
 import argparse
 import logging
@@ -9,70 +9,37 @@ from src.config import DATA_DIR, OUTPUT_DIR
 from src.pipeline import ImageAnalysisPipeline
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args():
     parser = argparse.ArgumentParser(
-        description="Pipeline de détection (YOLOS) et segmentation (Mask2Former) sur une image."
+        description="Détection YOLOS + segmentation Mask2Former sur une image"
     )
-    parser.add_argument(
-        "--image",
-        "-i",
-        type=Path,
-        help="Chemin vers l'image à analyser.",
-    )
-    parser.add_argument(
-        "--output",
-        "-o",
-        type=Path,
-        default=OUTPUT_DIR,
-        help=f"Dossier de sortie (défaut : {OUTPUT_DIR}).",
-    )
-    parser.add_argument(
-        "--threshold",
-        "-t",
-        type=float,
-        default=0.7,
-        help="Seuil de confiance pour la détection (défaut : 0.7).",
-    )
-    parser.add_argument(
-        "--save-crops",
-        action="store_true",
-        help="Sauvegarder les crops de chaque objet détecté.",
-    )
-    parser.add_argument(
-        "--sample",
-        action="store_true",
-        help="Utiliser la première image du dossier data/sample_images/.",
-    )
+    parser.add_argument("-i", "--image", type=Path, help="Image à analyser")
+    parser.add_argument("-o", "--output", type=Path, default=OUTPUT_DIR, help="Dossier de sortie")
+    parser.add_argument("-t", "--threshold", type=float, default=0.7, help="Seuil de détection")
+    parser.add_argument("--save-crops", action="store_true", help="Sauvegarder les crops")
+    parser.add_argument("--sample", action="store_true", help="Prendre une image de data/sample_images/")
     return parser.parse_args()
 
 
-def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(message)s",
-    )
-
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     args = parse_args()
 
     if args.sample:
         images = sorted(DATA_DIR.glob("*"))
-        images = [path for path in images if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}]
+        images = [p for p in images if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}]
         if not images:
-            print(
-                "Aucune image dans data/sample_images/. "
-                "Lancez : python scripts/download_samples.py",
-                file=sys.stderr,
-            )
+            print("Pas d'image dans data/sample_images/ -> python scripts/download_samples.py", file=sys.stderr)
             return 1
         image_path = images[0]
     elif args.image:
         image_path = args.image
     else:
-        print("Indiquez --image <chemin> ou --sample.", file=sys.stderr)
+        print("Utilise --image ou --sample", file=sys.stderr)
         return 1
 
     if not image_path.exists():
-        print(f"Image introuvable : {image_path}", file=sys.stderr)
+        print(f"Fichier introuvable : {image_path}", file=sys.stderr)
         return 1
 
     pipeline = ImageAnalysisPipeline()
@@ -84,15 +51,13 @@ def main() -> int:
     )
 
     print("\n--- Résultat ---")
-    print(f"Image source  : {report['source_image']}")
-    print(f"Image résultat: {report['output_image']}")
-    print(f"Rapport JSON  : {report['report_path']}")
-    print(f"Objets détectés: {len(report['detections'])}")
-    print(f"Masques trouvés: {report['masks_found']}")
+    print(f"Source   : {report['source_image']}")
+    print(f"Résultat : {report['output_image']}")
+    print(f"Rapport  : {report['report_path']}")
+    print(f"Détections : {len(report['detections'])} | Masques : {report['masks_found']}")
 
-    for detection in report["detections"]:
-        box = detection["box"]
-        print(f"  - {detection['label']} ({detection['score']}) bbox={box}")
+    for d in report["detections"]:
+        print(f"  - {d['label']} ({d['score']}) {d['box']}")
 
     return 0
 

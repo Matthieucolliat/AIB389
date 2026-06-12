@@ -1,4 +1,4 @@
-"""Télécharge quelques images de test depuis des sources publiques."""
+# télécharge quelques images COCO pour tester
 
 import sys
 from pathlib import Path
@@ -8,8 +8,8 @@ import requests
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "data" / "sample_images"
 
-# Chaque entrée peut avoir plusieurs URLs de secours
-SAMPLE_URLS: dict[str, list[str]] = {
+# plusieurs urls au cas où l'une ne marche plus (ça arrive avec COCO)
+SAMPLE_URLS = {
     "street_scene.jpg": [
         "http://images.cocodataset.org/val2017/000000039769.jpg",
     ],
@@ -23,13 +23,13 @@ SAMPLE_URLS: dict[str, list[str]] = {
 }
 
 
-def download_file(url: str, dest: Path) -> None:
-    response = requests.get(url, timeout=30)
-    response.raise_for_status()
-    dest.write_bytes(response.content)
+def download_file(url, dest):
+    r = requests.get(url, timeout=30)
+    r.raise_for_status()
+    dest.write_bytes(r.content)
 
 
-def download_samples() -> int:
+def download_samples():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"Téléchargement vers {OUTPUT_DIR}...\n")
 
@@ -38,31 +38,29 @@ def download_samples() -> int:
     for filename, urls in SAMPLE_URLS.items():
         dest = OUTPUT_DIR / filename
         if dest.exists():
-            print(f"  Déjà présent : {filename}")
+            print(f"  Déjà là : {filename}")
             continue
 
-        print(f"  Téléchargement : {filename}")
-        success = False
+        print(f"  {filename}...")
+        ok = False
 
         for url in urls:
             try:
                 download_file(url, dest)
-                size_kb = dest.stat().st_size // 1024
-                print(f"  OK ({size_kb} Ko) — {url}")
-                success = True
+                print(f"    OK ({dest.stat().st_size // 1024} Ko)")
+                ok = True
                 break
-            except requests.RequestException as exc:
-                print(f"  Échec ({url}) : {exc}")
+            except requests.RequestException as e:
+                print(f"    raté ({url}) : {e}")
 
-        if not success:
-            print(f"  Erreur : impossible de télécharger {filename}", file=sys.stderr)
+        if not ok:
+            print(f"  Impossible de récupérer {filename}", file=sys.stderr)
             errors += 1
 
     if errors:
-        print(f"\n{errors} fichier(s) en échec.", file=sys.stderr)
         return 1
 
-    print("\nTerminé. Lancez : python main.py --sample")
+    print("\nC'est bon. Lance : python main.py --sample")
     return 0
 
 

@@ -1,4 +1,4 @@
-"""API FastAPI pour analyser des images via le pipeline."""
+# API FastAPI pour envoyer une image à analyser
 
 import io
 import logging
@@ -17,35 +17,35 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="AIB389 - Détection & Segmentation",
-    description="API locale pour détecter et segmenter des objets dans une image.",
+    description="Envoie une image, récupère le résultat avec masques et bbox.",
     version="1.0.0",
 )
 
-# Pipeline chargé une seule fois au démarrage (modèles en mémoire)
-pipeline: ImageAnalysisPipeline | None = None
+# chargé au démarrage pour pas re-télécharger les modèles à chaque requête
+pipeline = None
 
 
 @app.on_event("startup")
-def load_models() -> None:
+def load_models():
     global pipeline
     logger.info("Chargement des modèles...")
     pipeline = ImageAnalysisPipeline()
-    logger.info("Modèles prêts.")
+    logger.info("OK")
 
 
 @app.get("/")
-def root() -> dict:
+def root():
     return {
         "message": "API AIB389 - Détection & Segmentation d'images",
         "endpoints": {
-            "POST /analyze": "Envoyer une image (multipart/form-data, champ 'file')",
-            "GET /health": "Vérifier l'état du service",
+            "POST /analyze": "Envoyer une image (champ 'file')",
+            "GET /health": "Vérifier que le serveur tourne",
         },
     }
 
 
 @app.get("/health")
-def health() -> dict:
+def health():
     return {
         "status": "ok",
         "models_loaded": pipeline is not None,
@@ -58,24 +58,19 @@ async def analyze_image(
     file: UploadFile = File(...),
     return_json: bool = False,
 ) -> Response:
-    """
-    Analyse une image uploadée.
-
-    - Par défaut : retourne l'image annotée (JPEG).
-    - Avec `return_json=true` : retourne le rapport JSON + chemin de l'image générée.
-    """
     if pipeline is None:
-        raise HTTPException(status_code=503, detail="Modèles non chargés.")
+        raise HTTPException(status_code=503, detail="Modèles pas encore chargés")
 
     if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Le fichier doit être une image.")
+        raise HTTPException(status_code=400, detail="Faut envoyer une image")
 
     contents = await file.read()
     try:
         image = Image.open(io.BytesIO(contents)).convert("RGB")
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Image invalide : {exc}") from exc
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Image invalide : {e}") from e
 
+    # un dossier par requête pour pas écraser les résultats
     request_id = uuid.uuid4().hex[:8]
     request_dir = OUTPUT_DIR / f"api_{request_id}"
     request_dir.mkdir(parents=True, exist_ok=True)
@@ -85,9 +80,9 @@ async def analyze_image(
 
     try:
         report = pipeline.run(input_path, output_dir=request_dir)
-    except Exception as exc:
-        logger.exception("Erreur lors de l'analyse")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as e:
+        logger.exception("Erreur analyse")
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
     if return_json:
         return JSONResponse(content=report)
